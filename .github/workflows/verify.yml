@@ -1,0 +1,83 @@
+name: Verify MCP Server
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate server.json against pinned schema
+        run: |
+          pip install --quiet jsonschema
+          python3 - <<'PY'
+          import json
+          import urllib.request
+          import jsonschema
+
+          with open("server.json", encoding="utf-8") as f:
+              manifest = json.load(f)
+
+          schema_url = manifest["$schema"]
+          with urllib.request.urlopen(schema_url, timeout=15) as r:
+              assert r.status == 200, f"Schema fetch returned HTTP {r.status}"
+              schema = json.load(r)
+
+          jsonschema.validate(instance=manifest, schema=schema)
+          assert len(manifest["description"]) <= 100, "Description exceeds 100 chars"
+          print("server.json validated successfully against", schema_url)
+          PY
+
+      - name: Smoke-test live Streamable HTTP MCP endpoint
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.request
+
+          ENDPOINT = "https://taskrouter.com/mcp"
+          HEADERS = {
+              "Content-Type": "application/json",
+              "Accept": "application/json, text/event-stream",
+              "MCP-Protocol-Version": "2025-11-25",
+              "User-Agent": "taskrouter-mcp-ci/1.0",
+          }
+
+          def rpc(method, params, req_id):
+              payload = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}).encode()
+              req = urllib.request.Request(ENDPOINT, data=payload, headers=HEADERS, method="POST")
+              with urllib.request.urlopen(req, timeout=15) as r:
+                  assert r.status == 200, f"{method} returned HTTP {r.status}"
+                  body = json.loads(r.read().decode("utf-8"))
+                  assert "error" not in body, f"{method} returned RPC error: {body}"
+                  return body["result"]
+
+          init = rpc(
+              "initialize",
+              {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "ci", "version": "1.0.0"}},
+              1,
+          )
+          assert init["serverInfo"]["name"] == "taskrouter", f"Unexpected serverInfo: {init['serverInfo']}"
+
+          tools_res = rpc("tools/list", {}, 2)
+          tools = {t["name"]: t for t in tools_res.get("tools", [])}
+          expected = {"search_tasks", "recommend_model", "get_task", "list_models", "get_pricing", "get_started"}
+          assert expected.issubset(tools.keys()), f"Missing public tools: {expected - tools.keys()}"
+          for name in expected:
+              assert tools[name].get("annotations", {}).get("readOnlyHint") is True, f"{name} not marked readOnlyHint"
+
+          print("Live MCP endpoint smoke check passed:", sorted(tools.keys()))
+          PY

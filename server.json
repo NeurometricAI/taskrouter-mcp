@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.taskrouter/taskrouter",
+  "title": "Neurometric Task Router",
+  "description": "Search LLM benchmarks and find the lowest-cost model that meets your quality target.",
+  "version": "1.0.0",
+  "websiteUrl": "https://taskrouter.com/docs#mcp",
+  "repository": {
+    "url": "https://github.com/NeurometricAI/taskrouter-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://taskrouter.com/mcp"
+    }
+  ]
+}
